@@ -438,11 +438,42 @@ addEventListener('deviceorientation',e=>{ if(e.alpha==null&&e.beta==null) return
   qDev.setFromEuler(new T.Euler((e.beta||0)*r,(e.alpha||0)*r,-(e.gamma||0)*r,'YXZ')); qDev.multiply(new T.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2)); qDev.multiply(new T.Quaternion().setFromAxisAngle(V(0,0,1),-o)); hasQ=true; });
 { let g=9.8, last=0, up=false; addEventListener('devicemotion',e=>{ const a=e.accelerationIncludingGravity; if(!a||a.x==null||!st.cam||st.xr) return; const m=Math.hypot(a.x,a.y,a.z); g+=(m-g)*.06; const d=m-g, t=performance.now(); if(d>1.25&&!up&&t-last>340){ up=true; last=t; st.queue+=CFG.delkaKroku; } if(d<.3) up=false; }); }
 
-/* zvuk */
-let AC,hum,noiseG,noiseF; const sound=()=>{ if(AC){ AC.state==='running'?AC.suspend():AC.resume(); sndM.emissiveIntensity=AC.state==='running'?0:.45; return; }
-  AC=new (window.AudioContext||webkitAudioContext)(); sndM.emissiveIntensity=.45; hum=AC.createGain(); hum.gain.value=.018; hum.connect(AC.destination); for(const f of [55,82.5,110.7]){ const o=AC.createOscillator(); o.type='triangle'; o.frequency.value=f; o.connect(hum); o.start(); }
-  const b=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate), d=b.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1; const n=AC.createBufferSource(); n.buffer=b; n.loop=true; noiseF=AC.createBiquadFilter(); noiseF.type='bandpass'; noiseF.Q.value=4; noiseG=AC.createGain(); noiseG.gain.value=0; n.connect(noiseF); noiseF.connect(noiseG); noiseG.connect(AC.destination); n.start(); };
-const ping=(f,v=.12,l=.5,ty='sine')=>{ if(!AC||AC.state!=='running') return; const o=AC.createOscillator(), g=AC.createGain(), t=AC.currentTime; o.type=ty; o.frequency.value=f; g.gain.setValueAtTime(v,t); g.gain.exponentialRampToValueAtTime(.0001,t+l); o.connect(g); g.connect(AC.destination); o.start(); o.stop(t+l); };
+/* ============ ZVUK (vše se generuje, žádné soubory) ============ */
+let AC, out, nBuf, humG, auraG, auraO, noiseG, noiseF, whG, whO, sndOn=true, tickT=0, bubT=0;
+const live=()=>AC?.state==='running';
+const lamp=()=>{ sndM.emissiveIntensity=sndOn&&AC?.45:0; };
+const loopNoise=()=>{ const n=AC.createBufferSource(); n.buffer=nBuf; n.loop=true; n.start(); return n; };
+function audio(){ if(!AC){ try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch{}
+    AC=new (window.AudioContext||webkitAudioContext)(); out=AC.createGain(); out.gain.value=.9; const c=AC.createDynamicsCompressor(); out.connect(c); c.connect(AC.destination);
+    nBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate); const d=nBuf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+    const g=v=>{ const x=AC.createGain(); x.gain.value=v; x.connect(out); return x; }, osc=(f,ty,to)=>{ const o=AC.createOscillator(); o.type=ty; o.frequency.value=f; o.connect(to); o.start(); return o; };
+    humG=g(.014); for(const f of [55,82.5,110.7]) osc(f,'triangle',humG);              // tiché vrnění stroje
+    auraG=g(0); auraO=[osc(147,'sine',auraG),osc(148.6,'sine',auraG),osc(294.8,'sine',auraG)]; // chvění viditelné koule
+    noiseF=AC.createBiquadFilter(); noiseF.type='bandpass'; noiseF.Q.value=3; noiseG=g(0); loopNoise().connect(noiseF); noiseF.connect(noiseG); // sání
+    whG=g(0); whO=osc(90,'sawtooth',(()=>{ const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=700; f.connect(whG); return f; })()); }
+  AC.resume?.().catch?.(()=>0); lamp(); }
+// tón z f0 do f1, šum z f0 do f1; at = zpoždění v s, pan = -1 vlevo až 1 vpravo
+const env=(g,v,t,l)=>{ g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(v,t+.006); g.gain.exponentialRampToValueAtTime(.0001,t+l); };
+const route=(g,pan)=>{ if(pan&&AC.createStereoPanner){ const p=AC.createStereoPanner(); p.pan.value=clamp(pan,-1,1); g.connect(p); p.connect(out); } else g.connect(out); };
+const tone=(f0,f1,l,v,{at=0,ty='sine',pan=0}={})=>{ if(!live()) return; const t=AC.currentTime+at,o=AC.createOscillator(),g=AC.createGain(); o.type=ty; o.frequency.setValueAtTime(f0,t); o.frequency.exponentialRampToValueAtTime(f1,t+l); env(g,v,t,l); o.connect(g); route(g,pan); o.start(t); o.stop(t+l+.02); };
+const hiss=(f0,f1,l,v,{at=0,q=2,pan=0}={})=>{ if(!live()) return; const t=AC.currentTime+at,n=AC.createBufferSource(),f=AC.createBiquadFilter(),g=AC.createGain(); n.buffer=nBuf; f.type='bandpass'; f.Q.value=q; f.frequency.setValueAtTime(f0,t); f.frequency.exponentialRampToValueAtTime(f1,t+l); env(g,v,t,l); n.connect(f); f.connect(g); route(g,pan); n.start(t,Math.random()*1.5); n.stop(t+l+.02); };
+const ping=(f,v=.12,l=.5,ty='sine')=>tone(f,f,l,v,{ty});
+const click=(at=0,v=.3)=>{ hiss(2600,1500,.03,v,{at,q:1.2}); tone(190,120,.05,v*.5,{at,ty:'square'}); };
+const bell=(f,v,at=0,pan=0)=>{ for(const [m,a,l] of [[1,1,1.3],[2.76,.4,.7],[5.4,.18,.35]]) tone(f*m,f*m,l,v*a,{at,pan}); };
+const SFX={
+  tik(k,pan){ const f=520+k*820; tone(f,f*.985,.09+.12*(1-k),.10+.07*k,{pan}); hiss(3200,2400,.02,.10,{pan}); }, // k: 0 daleko, 1 u koule
+  stred(){ bell(784,.13); bell(1175,.11,.12); },
+  cocka(i){ for(let n=0;n<9;n++) click(n*.055,.16+.02*n); hiss(900,3800,.5,.16,{q:5}); // západky a zavření závěrky
+    tone(130,60,.16,.35,{at:.55,ty:'triangle'}); hiss(500,250,.10,.35,{at:.55,q:1}); // čočka dosedne
+    hiss(3800,1000,.55,.14,{at:.68,q:5}); bell([660,784,988][i]||660,.12,1.15); }, // otevření a cinknutí skla
+  start(){ tone(70,240,.7,.30,{ty:'triangle'}); hiss(300,2600,.8,.30,{q:1.5}); },
+  bubl(k){ const f=260+Math.random()*420+k*260; tone(f,f*1.9,.07+Math.random()*.06,.10,{pan:Math.random()<.5?-.6:.6}); },
+  hotovo(){ tone(320,90,.14,.35); [523,659,784,1047].forEach((f,i)=>bell(f,.10,.05+i*.09)); }
+};
+// první dotek zvuk odemkne (prohlížeč to jinak nedovolí), tlačítko ho vypíná a zapíná
+addEventListener('click',e=>{ if(sndOn&&!st.off&&e.target!==$('bSnd')) audio(); },true);
+const sound=()=>{ if(sndOn&&live()){ sndOn=false; AC.suspend(); lamp(); } else { sndOn=true; audio(); setTimeout(()=>click(),60); } };
+document.addEventListener('visibilitychange',()=>{ if(!AC) return; if(document.hidden) AC.suspend(); else if(sndOn&&!st.off) AC.resume(); });
 
 /* ovládání */
 $('bSnd').onclick=sound;
@@ -459,7 +490,7 @@ $('bSet').onclick=()=>{ press=1; ping(420,.15,.25,'triangle'); if(st.suck>=0) re
   if(!st.cam){ w.x=clamp(w.x,-3,3); w.z=clamp(w.z,-5,2.4); }
   const dx=w.x-F0.x,dz=w.z-F0.z,c=Math.cos(F0.yaw),q=Math.sin(F0.yaw); const i=clean([{t,x:dx*c-dz*q,z:dx*q+dz*c,y:clamp(w.y-F0.e+1.5,.1,2.6),s:''}])[0]; if(!i) return;
   G.push(i); save(); items.push(mkItem(i)); layout(); };
-$('bLens').onclick=()=>{ if(swap>=0||st.suck>=0) return; lensN=(lensI+1)%LENS.length; swap=0; ping(240,.2,.5,'triangle'); };
+$('bLens').onclick=()=>{ if(swap>=0||st.suck>=0) return; lensN=(lensI+1)%LENS.length; swap=0; SFX.cocka(lensN); };
 $('bAmp').onclick=()=>{ if(st.chg&&st.suck<0){ st.chg=0; ping(180,.2,1.2,'triangle'); } };
 { let d=null, m0=[0,0]; const el=$('stage'); el.addEventListener('pointerup',e=>{ if(!st.cam&&!st.off&&d&&Math.hypot(e.clientX-m0[0],e.clientY-m0[1])<8) st.tip=st.pitch<-.8?1:-1; }); el.addEventListener('pointerdown',e=>{ d=[e.clientX,e.clientY]; m0=[...d]; el.setPointerCapture(e.pointerId); }); el.addEventListener('pointermove',e=>{ if(!d) return; st.yaw+=(e.clientX-d[0])*.006; st.pitch=clamp(st.pitch+(e.clientY-d[1])*.004,-Math.PI/2,.7); d=[e.clientX,e.clientY]; }); for(const x of ['pointerup','pointercancel']) el.addEventListener(x,()=>d=null); }
 addEventListener('keydown',e=>{ if(e.key==='ArrowLeft') st.yaw+=.12; if(e.key==='ArrowRight') st.yaw-=.12; if(e.key==='ArrowUp') st.queue+=.3; });
@@ -483,7 +514,7 @@ $('bCam').onclick=async()=>{ if(busy) return; if(st.cam) return camOff();
   const ask=x=>{ try{ return x?.requestPermission?.().catch(()=>0); }catch{ } }; const mo=[ask(self.DeviceOrientationEvent),ask(self.DeviceMotionEvent)]; // iOS chce dotaz hned v kliknutí
   busy='Natahuji sledování prostoru';
   try{ const pr=await Promise.race([self.claude?.use?.('permissions')??null,new Promise(r=>setTimeout(r,2500,null))]); await pr?.request?.(['camera','motion']); }catch{}
-  try{ await Promise.all(mo); await loadXR(); await startXR(); camOn(); st.align=true; busy='';
+  try{ await Promise.all(mo); await loadXR(); await startXR(); camOn(); st.align=true; busy=''; if(sndOn) AC?.resume();
     note(items.length?'Skutečné AR běží. Chvíli telefonem pomalu pohybuj dopředu a dozadu, ať změří prostor. Pak se postav na start, dívej se rovně a stiskni rubín. Hra se rozloží kolem tebe. Radar uvidíš, když telefon položíš vodorovně.':'Skutečné AR běží. Chvíli telefonem pomalu pohybuj dopředu a dozadu, ať změří prostor. Pak stiskni rubín a začni pokládat.'); return;
   }catch(e){ console.warn('AR:',e); }
   try{ const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
@@ -495,8 +526,8 @@ $('bCam').onclick=async()=>{ if(busy) return; if(st.cam) return camOff();
 /* vypínač */
 let offT=0; const HB=['bCam','bSnd','bGo','bSet','bLens','bPlan','bAmp'];
 $('bOff').onclick=()=>{ if(busy) return; if(!st.off) return note('Vypnout přístroj? Rozehraná hra skončí a kamera se zastaví.',powerOff,'Vypnout');
-  st.off=false; for(const b of HB) $(b).disabled=false; $('bOff').textContent='Vypnout hru'; st.p.set(0,1.5,-1.35); st.yaw=st.pitch=0; newGame(); last=performance.now(); R.setAnimationLoop(frame); };
-function powerOff(){ if(st.cam) camOff(); else newGame(); if(AC?.state==='running'){ AC.suspend(); sndM.emissiveIntensity=0; } st.walk=0; st.off=true; offT=0; swap=-1; for(const b of HB) $(b).disabled=true; $('bOff').textContent='Zapnout hru'; }
+  st.off=false; if(sndOn) audio(); for(const b of HB) $(b).disabled=false; $('bOff').textContent='Vypnout hru'; st.p.set(0,1.5,-1.35); st.yaw=st.pitch=0; newGame(); last=performance.now(); R.setAnimationLoop(frame); };
+function powerOff(){ if(st.cam) camOff(); else newGame(); if(AC){ AC.suspend(); sndM.emissiveIntensity=0; } st.walk=0; st.off=true; offT=0; swap=-1; for(const b of HB) $(b).disabled=true; $('bOff').textContent='Zapnout hru'; }
 
 /* rozměry */
 let camZ=50; const place=()=>{ const w=innerWidth,h=innerHeight; R.setSize(w,h,false); cam.aspect=w/h; const t=Math.tan(cam.fov*Math.PI/360); camZ=Math.max(8.86/t,5.08/t/cam.aspect); cam.position.set(0,0,camZ); cam.lookAt(0,0,0); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
@@ -521,7 +552,7 @@ function frame(now){ const dt=Math.min(.06,(now-last)/1000); last=now; T0+=dt; c
     eye.position.copy(st.p); if(st.walk) eye.position.y+=Math.sin(T0*9)*.025; } else st.p.copy(eye.position);
   eye.updateMatrixWorld();
   // výměna čočky
-  if(swap>=0){ const b=swap; swap+=dt; if(b<.55&&swap>=.55){ lensI=lensN; nameT=2.2; st.vis=0; st.hold=0; lensU.uTint.value.setRGB(...LENS[lensI].tint); tgt=null; for(const o of items) o.b=0; ping(620,.12,.4); } lensU.uIris.value=swap<.55?1-sm(0,.5,swap):sm(.65,1.3,swap); if(swap>1.35){ swap=-1; lensU.uIris.value=1; } }
+  if(swap>=0){ const b=swap; swap+=dt; if(b<.55&&swap>=.55){ lensI=lensN; nameT=2.2; st.vis=0; st.hold=0; lensU.uTint.value.setRGB(...LENS[lensI].tint); tgt=null; for(const o of items) o.b=0; } lensU.uIris.value=swap<.55?1-sm(0,.5,swap):sm(.65,1.3,swap); if(swap>1.35){ swap=-1; lensU.uIris.value=1; } }
   skinM.forEach((m,i)=>m.color.lerp(cT.set(LENS[lensI].skin[i]),Math.min(1,dt*3))); nameT-=dt;
   const L=LENS[lensI], ready=!st.off&&(!st.cam||!st.align), left=t=>items.filter(o=>!o.done&&o.i.t===t);
   // nejbližší věc pro tuhle čočku
@@ -535,17 +566,22 @@ function frame(now){ const dt=Math.min(.06,(now-last)/1000); last=now; T0+=dt; c
   // radar
   const ang=Math.atan2(head.x,-head.z), bear=o=>Math.atan2(o.w.x-st.p.x,-(o.w.z-st.p.z))-ang, be=tgt?bear(tgt):0; const old=sweep; sweep=(sweep+dt*2.1)%(Math.PI*2); lensU.uSweep.value=sweep;
   const bl=lensU.uBl.value, sh=ready&&!suck&&st.flat?left(L.t).sort((a,b)=>flat(a)-flat(b)).slice(0,8):[], near1=!!tgt&&st.flat&&dist<=CFG.stredRadaru;
-  { const k=Math.min(1,dt*6), on=lensU.uFlat; on.value+=((st.flat&&L.t&&!suck?1:0)-on.value)*k; lensU.uRad.value+=((L.t?(st.flat?1:.5):0)-lensU.uRad.value)*k; if(near1&&!lensU.uNear.value){ ping(880,.18,.5); ping(1174,.12,.8); } lensU.uNear.value=near1?1:0; } for(let i=0;i<8;i++){ const o=sh[i]; if(!o){ bl[i].z=0; continue; } const e=bear(o), d=flat(o), rr2=Math.min(d/CFG.dosahRadaru,1)*.9, bb=((e%6.28318)+6.28318)%6.28318; if(old<sweep?(bb>=old&&bb<sweep):(bb>=old||bb<sweep)){ o.b=1; if(o===tgt) ping(500+700*(1-Math.min(d/7,1)),.10,.35); } o.b=Math.max(0,o.b-dt*.28); bl[i].set(Math.sin(e)*rr2,Math.cos(e)*rr2,Math.max(o.b,.7)); }
+  { const k=Math.min(1,dt*6), on=lensU.uFlat; on.value+=((st.flat&&L.t&&!suck?1:0)-on.value)*k; lensU.uRad.value+=((L.t?(st.flat?1:.5):0)-lensU.uRad.value)*k; if(near1&&!lensU.uNear.value){ SFX.stred(); } lensU.uNear.value=near1?1:0; } for(let i=0;i<8;i++){ const o=sh[i]; if(!o){ bl[i].z=0; continue; } const e=bear(o), d=flat(o), rr2=Math.min(d/CFG.dosahRadaru,1)*.9, bb=((e%6.28318)+6.28318)%6.28318; if(old<sweep?(bb>=old&&bb<sweep):(bb>=old||bb<sweep)){ o.b=1; } o.b=Math.max(0,o.b-dt*.28); bl[i].set(Math.sin(e)*rr2,Math.cos(e)*rr2,Math.max(o.b,.7)); }
   // spuštění nasávání
-  if(st.has&&!suck&&swap<0&&L.t==='e'&&!st.flat&&dist<CFG.dosahNasati&&st.vis>.5&&inView&&st.chg<CFG.kapacita){ st.suck=0; st.queue=0; try{navigator.vibrate?.([60,40,60,40,200])}catch{} }
+  if(st.has&&!suck&&swap<0&&L.t==='e'&&!st.flat&&dist<CFG.dosahNasati&&st.vis>.5&&inView&&st.chg<CFG.kapacita){ st.suck=0; st.queue=0; SFX.start(); try{navigator.vibrate?.([60,40,60,40,200])}catch{} }
   let act=0;
   if(st.suck>=0){ st.suck+=dt; const u=st.suck/CFG.delkaNasati; lensU.uS.value=clamp(u/.62,0,1); act=sm(0,.12,u)*(1-sm(.88,1,u));
     tubeU.uI.value=1; tubeU.uH.value=sm(.10,.46,u)*1.12; tubeU.uE.value=-.1+sm(.60,.93,u)*1.2;
     const add=sm(.42,.95,u); ampU.uL.value=(st.chg+add)/CFG.kapacita;
-    if(u>=1){ st.chg++; if(tgt) tgt.done=true; tgt=null; st.suck=-1; st.has=false; st.vis=0; lensU.uS.value=0; tubeU.uI.value=0; st.flash=1; ping(880,.2,1.4); ping(1320,.12,1.8); } }
+    if(u>=1){ st.chg++; if(tgt) tgt.done=true; tgt=null; st.suck=-1; st.has=false; st.vis=0; lensU.uS.value=0; tubeU.uI.value=0; st.flash=1; SFX.hotovo(); } }
   else { tubeU.uI.value=0; lensU.uS.value=0; ampU.uL.value+=(st.chg/CFG.kapacita-ampU.uL.value)*Math.min(1,dt*2.5); }
   ampU.uF.value+=(act-ampU.uF.value)*dt*5; st.flash=Math.max(0,st.flash-dt*.8);
-  if(noiseG){ noiseG.gain.value=act*.22; noiseF.frequency.value=300+act*900+(st.suck>0?st.suck*260:0); }
+  // zvuky: tikání zrychluje a stoupá s blízkostí, u koule přibývá chvění, při nasávání sání, kvílení a bublání v trubičkách
+  if(live()){ const t=AC.currentTime, set=(p,v)=>p.setTargetAtTime(v,t,.06), k=st.has?1-clamp((dist-CFG.dosahNasati)/(CFG.dosahRadaru-CFG.dosahNasati),0,1):0;
+    tickT-=dt; if(st.has&&!suck&&swap<0&&!st.off&&dist<CFG.dosahRadaru*3){ if(tickT<=0){ SFX.tik(k,Math.sin(be)*.8); tickT=.14+1.5*Math.pow(1-k,1.6); } } else tickT=.3;
+    const au=suck?0:st.vis*k; set(auraG.gain,au*.10*(.7+.3*Math.sin(T0*9))); auraO.forEach((o,i)=>set(o.frequency,[147,148.6,294.8][i]*(1+au*.35)));
+    const u=st.suck>=0?st.suck/CFG.delkaNasati:0, pull=act*(1-sm(.62,.95,u)); set(noiseG.gain,pull*.34); set(noiseF.frequency,350+u*2600+250*Math.sin(T0*13)); set(whG.gain,pull*.07); set(whO.frequency,90+u*380+12*Math.sin(T0*21));
+    set(humG.gain,.014+act*.02); bubT-=dt; if(suck&&u>.14&&u<.94&&bubT<=0){ SFX.bubl(u); bubT=.05+Math.random()*.09; } }
   // hlášení
   tick-=dt; if(tick<0){ tick=.2; const nE=left('e').length;
     if(!st.off) say(busy?busy:nameT>0?`Čočka ${L.n}`:st.cam&&st.align?(st.ok?'Na start a stiskni rubín':'Pomalu pohybuj telefonem'):suck?'Nasávám energii':!L.t?`Čočka ${L.n}`:!items.length?'Prázdná hra, otevři dílnu':!nE?(st.flash>.01?`Zachyceno ${st.chg} z ${CFG.kapacita}`:'Vše posbíráno'):st.chg>=CFG.kapacita?'Plno! Klepni na ampuli':!st.has||st.flash>.3?`Zachyceno ${st.chg} z ${CFG.kapacita}`
@@ -568,7 +604,7 @@ function frame(now){ const dt=Math.min(.06,(now-last)/1000); last=now; T0+=dt; c
   $('load')?.remove();
   if(st.off&&offT>2.5) R.setAnimationLoop(null);
 }
-R.setAnimationLoop(frame); self.energoskop={st,eye,F0,get items(){return items}};
+R.setAnimationLoop(frame); self.energoskop={get audio(){return {AC,out}},st,eye,F0,get items(){return items}};
 };
 const fail=t=>{ $('load').textContent=t; };
 const start=()=>{ try{ boot(); }catch(e){ console.error(e); fail('Přístroj potřebuje WebGL, které tady neběží. Zkus Chrome nebo Safari.'); } };
