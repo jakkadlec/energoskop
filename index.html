@@ -17,6 +17,7 @@ button.hot{position:fixed;transform:translate(-50%,-50%);background:none;border:
 button.hot:focus-visible{outline:3px solid #ffe1a0;outline-offset:2px}
 #note{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);width:min(320px,calc(100% - 48px));background:#efe0bd;color:#2a170b;border-radius:6px;padding:18px 18px 14px;box-shadow:0 12px 40px #000c;font:16px/1.45 Georgia,serif}
 #note p{margin:0 0 12px}
+#note #noteN{background:none;color:#4a2412;margin-top:6px}
 #note button{font:inherit;min-height:44px;width:100%;border:0;border-radius:4px;background:#4a2412;color:#f7e6bf;cursor:pointer}
 [hidden]{display:none!important}
 #shop{position:fixed;inset:0;overflow:auto;background:#e9d9b4;color:#2a170b;padding:14px 16px 28px;font:16px/1.4 Georgia,serif;-webkit-user-select:text;user-select:text}
@@ -45,6 +46,7 @@ button.hot:focus-visible{outline:3px solid #ffe1a0;outline-offset:2px}
 <button class="hot" id="bSet">Ukotvit energii v zaměřeném směru</button>
 <button class="hot" id="bLens">Vyměnit čočku</button>
 <button class="hot" id="bPlan">Dílna: rozmístění hry</button>
+<button class="hot" id="bOff">Vypnout hru</button>
 <button class="hot" id="bAmp">Vyprázdnit ampuli</button>
 <section id="shop" aria-label="Dílna" hidden><div>
 <header><h1>Dílna</h1><button id="sClose" class="main">Zpět k přístroji</button></header>
@@ -58,7 +60,7 @@ button.hot:focus-visible{outline:3px solid #ffe1a0;outline-offset:2px}
 <div class="row"><button id="sLoad">Načíst vložený kód</button><span id="sMsg" role="status"></span></div>
 <small>Sledování prostoru: 8th Wall XR Engine, © 2026 Niantic Spatial, Inc., bez záruky, podle <a href="https://github.com/8thwall/engine/blob/main/LICENSE">XR Engine License Agreement</a>.</small>
 </div></section>
-<div id="note" role="alertdialog" hidden><p id="noteT"></p><button id="noteB">Rozumím</button></div>
+<div id="note" role="alertdialog" hidden><p id="noteT"></p><button id="noteB">Rozumím</button><button id="noteN" hidden>Nechat běžet</button></div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script>
@@ -70,23 +72,27 @@ const clamp = (v,a,b) => Math.min(b,Math.max(a,v)), sm = (a,b,v) => { v=clamp((v
 /* ============ LADĚNÍ HRY ============ */
 const CFG = {
   velikostKoule: 0.15,      // m, poloměr koule
-  dohledViditelnosti: 4.0,  // m, od kdy je koule vidět v čočce
-  dosahNasati: 1.2,         // m, kdy se spustí nasávání
-  dosahRadaru: 7,           // m na okraji terče
+  vodorovne: 10,            // stupňů, do jakého náklonu od vodorovné polohy naskočí radar
+  stredRadaru: 1.0,         // m, kdy je tečka uprostřed a telefon jde zvednout
+  dohledViditelnosti: 2.2,  // m, od kdy je koule vidět v čočce zvednutého telefonu
+  dosahNasati: 0.65,        // m, kdy se spustí nasávání
+  dosahRadaru: 5,           // m na okraji terče, vzdálenější tečky zůstanou na kraji
   vzdalenostUkotveni: 2.5,  // m, kam se položí věc, když AR nenajde povrch
   delkaKroku: 0.65,         // m na krok (jen v náhradním režimu bez AR)
   kapacita: 5,              // kolik koulí se vejde do ampule
   delkaNasati: 5.2          // s
 };
 
-function note(t){ $('noteT').textContent=t; $('note').hidden=false; }
-$('noteB').onclick = () => $('note').hidden = true;
+let noteYes=null;
+function note(t,yes,label){ $('noteT').textContent=t; noteYes=yes||null; $('noteB').textContent=label||'Rozumím'; $('noteN').hidden=!yes; $('note').hidden=false; }
+$('noteB').onclick = () => { $('note').hidden = true; const f=noteYes; noteYes=null; f?.(); };
+$('noteN').onclick = () => { $('note').hidden = true; noteYes=null; };
 
 /* ============ DATA HRY ============
    Každá věc: {t,x,y,z,s}. t je druh (zatím jen e = energie, další druhy pro další čočky přibudou sem),
    s je volný text. Souřadnice v metrech od startu: x doprava, y výška nad zemí, dopředu je z záporné. */
 const TY={ e:{n:'Energie',c:'#c01820'} };
-const DEMO=[{t:'e',x:0,y:1.45,z:-3.4,s:''},{t:'e',x:2.7,y:1.1,z:2.4,s:''},{t:'e',x:-2.1,y:1.5,z:-3.9,s:''}];
+const DEMO=[{t:'e',x:0,y:1.45,z:-3.4,s:''},{t:'e',x:2.7,y:1.1,z:2.4,s:''},{t:'e',x:-2.1,y:1.5,z:-3.2,s:''}];
 const clean=a=>(Array.isArray(a)?a:[]).slice(0,40).map(i=>Array.isArray(i)?{t:i[0],x:i[1],y:i[2],z:i[3],s:i[4]}:i).filter(i=>i&&Object.hasOwn(TY,i.t)&&[i.x,i.y,i.z].every(Number.isFinite)).map(i=>({t:i.t,x:clamp(i.x,-60,60),y:clamp(i.y,.1,2.6),z:clamp(i.z,-60,60),s:String(i.s||'').slice(0,140)}));
 const enc=a=>btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(a.map(i=>[i.t,+i.x.toFixed(2),+i.y.toFixed(2),+i.z.toFixed(2),i.s]))))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const dec=c=>{ try{ const m=c.trim().replace(/^.*#hra=/s,'').replace(/-/g,'+').replace(/_/g,'/'); return clean(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m),x=>x.charCodeAt(0))))); }catch{ return []; } };
@@ -246,10 +252,10 @@ const room=new T.Scene(), eye=new T.PerspectiveCamera(54,1,.1,40); let orbLight;
 
 /* ---------- čočka: obraz + radar + koule ---------- */
 const lensU={ tBase:{value:RT.texture}, uVid:{value:0}, uAsp:{value:1}, uT:{value:0}, uOrb:{value:new T.Vector2(0,9)}, uR:{value:.2}, uA:{value:0}, uS:{value:0},
-  uBl:{value:Array.from({length:8},()=>new T.Vector3(0,9,0))}, uIris:{value:1}, uTint:{value:new T.Color(1,.8,.76)}, uRad:{value:1}, uEt:{value:new T.Color()}, uBc:{value:new T.Color()}, uSweep:{value:0}, uPx:{value:.006} };
+  uBl:{value:Array.from({length:8},()=>new T.Vector3(0,9,0))}, uIris:{value:1}, uTint:{value:new T.Color(1,.8,.76)}, uRad:{value:1}, uFlat:{value:0}, uNear:{value:0}, uEt:{value:new T.Color()}, uBc:{value:new T.Color()}, uSweep:{value:0}, uPx:{value:.006} };
 const lens=new T.Mesh(new T.CircleGeometry(LR+.06,96),new T.ShaderMaterial({uniforms:lensU,toneMapped:false,
 vertexShader:`varying vec2 p;void main(){p=(uv*2.-1.)*${((LR+.06)/LR).toFixed(4)};gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-fragmentShader:`uniform sampler2D tBase;uniform float uVid,uAsp,uT,uR,uA,uS,uSweep,uPx,uIris,uRad;uniform vec2 uOrb;uniform vec3 uBl[8],uEt,uBc,uTint;varying vec2 p;${NOISE}
+fragmentShader:`uniform sampler2D tBase;uniform float uVid,uAsp,uT,uR,uA,uS,uSweep,uPx,uIris,uRad,uFlat,uNear;uniform vec2 uOrb;uniform vec3 uBl[8],uEt,uBc,uTint;varying vec2 p;${NOISE}
 #define PI 3.14159265
 float ln(float d,float w){return 1.-smoothstep(w,w+uPx*1.5,abs(d));}
 void main(){
@@ -266,15 +272,16 @@ void main(){
   else{c=texture2D(tBase,t).rgb;c=c/(c+.55)*1.35;c=pow(max(c,0.),vec3(.4545));}
   { float l=dot(c,vec3(.3,.59,.11)); c=mix(c,vec3(l),.22)*uTint+(uTint-.8)*.06; }
   c*=1.-.62*smoothstep(.55,1.05,r);
+  c*=1.-.5*uFlat;
   // radarový terč
   float a=atan(p.x,p.y); vec3 et=uEt; float g=0.;
   g+=ln(r-.25,.0025)*.55+ln(r-.5,.0025)*.55+ln(r-.75,.0025)*.55+ln(r-.955,.005)*.9;
   float tk=abs(fract(a/(PI/36.)+.5)-.5)*(PI/36.)*r; g+=(1.-smoothstep(.002,.002+uPx*1.5,tk))*step(.915,r)*step(r,.955)*.8;
   float tk2=abs(fract(a/(PI/6.)+.5)-.5)*(PI/6.)*r; g+=(1.-smoothstep(.004,.004+uPx*1.5,tk2))*step(.875,r)*step(r,.955);
   g+=(ln(p.x,.002)+ln(p.y,.002))*step(r,.955)*step(.05,r)*.38; g+=ln(r-.05,.004);
-  float s=mod(uSweep-a,2.*PI)/(2.*PI); float sw=pow(1.-s,7.)*step(r,.955);
+  float s=mod(uSweep-a,2.*PI)/(2.*PI); float sw=pow(1.-s,7.)*step(r,.955)*uFlat; float R1=${(CFG.stredRadaru/CFG.dosahRadaru*.9).toFixed(4)}; g+=uFlat*(ln(r-R1,.006)*1.1+uNear*(.35+.25*sin(uT*9.))*(1.-smoothstep(R1-.02,R1,r)));
   c=mix(c,c*.45,(ln(r-.25,.008)+ln(r-.5,.008)+ln(r-.75,.008))*.3*uRad);
-  c+=et*uRad*(g*.62+sw*.34+pow(1.-s,90.)*step(r,.955)*.4);
+  c+=et*uRad*(g*.62+sw*.34+pow(1.-s,90.)*step(r,.955)*.4*uFlat);
   // kontakt na radaru
   float rp=fract(uT*.8);
   for(int i=0;i<8;i++){ if(uBl[i].z<.01) continue; vec2 e=p-uBl[i].xy; float el=length(e);
@@ -396,9 +403,10 @@ topBtn(-4.08,g=>{ for(const [x,y] of [[-30,18],[30,18],[0,-32]]){ g.beginPath();
 topBtn(4.08,g=>{ g.strokeRect(-58,-52,116,104); g.lineWidth=9; g.beginPath(); g.moveTo(-36,30); g.quadraticCurveTo(-30,-20,4,0); g.quadraticCurveTo(24,10,32,-26); g.stroke(); for(const [x,y] of [[-36,30],[32,-28]]){ g.beginPath(); g.arc(x,y,11,0,7); g.fill(); } },0,.24);
 
 /* hlášení */
-const msgC=cv(1240,150,()=>{}), msgT=new T.CanvasTexture(msgC); msgT.encoding=T.sRGBEncoding; msgT.anisotropy=8; let msgNow='';
-{ const f=rr(-4.45,-.6,8.9,1.2,.25); f.holes.push(rr(-4.2,-.4,8.4,.8,.12,T.Path)); add(ext(f,.2,.06),M.brass,0,-8.02,.06); add(new T.PlaneGeometry(8.5,1.02),new T.MeshBasicMaterial({map:msgT,toneMapped:false}),0,-8.02,.1); for(const x of [-4.32,4.32]) rivet(x,-8.02,.34,.6); }
-const say=t=>{ if(t===msgNow) return; msgNow=t; const g=msgC.getContext('2d'); const q=g.createLinearGradient(0,0,0,150); q.addColorStop(0,'#1a0a05'); q.addColorStop(.5,'#3a1a0c'); q.addColorStop(1,'#1a0a05'); g.fillStyle=q; g.fillRect(0,0,1240,150); let s=70; g.textAlign='center'; g.textBaseline='middle'; do{ g.font=`700 ${s}px ${F}`; s-=2; }while(g.measureText(t).width>1160); g.shadowColor='#ff7a20'; g.shadowBlur=18; g.fillStyle='#ffd696'; g.fillText(t,620,78); g.shadowBlur=0; msgT.needsUpdate=true; };
+const msgC=cv(1030,150,()=>{}), msgT=new T.CanvasTexture(msgC); msgT.encoding=T.sRGBEncoding; msgT.anisotropy=8; let msgNow='';
+{ const f=rr(-4.45,-.6,7.4,1.2,.25); f.holes.push(rr(-4.2,-.4,6.9,.8,.12,T.Path)); add(ext(f,.2,.06),M.brass,0,-8.02,.06); add(new T.PlaneGeometry(7,1.02),new T.MeshBasicMaterial({map:msgT,toneMapped:false}),-.75,-8.02,.1); for(const x of [-4.32,2.82]) rivet(x,-8.02,.34,.6); }
+const offM=topBtn(3.92,g=>{ g.lineWidth=17; g.beginPath(); g.arc(0,8,50,-Math.PI/2+.62,Math.PI*1.5-.62); g.stroke(); g.beginPath(); g.moveTo(0,-62); g.lineTo(0,-6); g.stroke(); },-8.02);
+const say=t=>{ if(t===msgNow) return; msgNow=t; const g=msgC.getContext('2d'); const q=g.createLinearGradient(0,0,0,150); q.addColorStop(0,'#1a0a05'); q.addColorStop(.5,'#3a1a0c'); q.addColorStop(1,'#1a0a05'); g.fillStyle=q; g.fillRect(0,0,1030,150); let s=70; g.textAlign='center'; g.textBaseline='middle'; do{ g.font=`700 ${s}px ${F}`; s-=2; }while(g.measureText(t).width>930); g.shadowColor='#ff7a20'; g.shadowBlur=18; g.fillStyle='#ffd696'; g.fillText(t,515,78); g.shadowBlur=0; msgT.needsUpdate=true; };
 
 { const g=new T.SphereGeometry(.13,16,10,0,6.3,0,1.57).rotateX(Math.PI/2), m=new T.InstancedMesh(g,M.gold,rivets.length), o=new T.Object3D(); rivets.forEach(([x,y,z,s],i)=>{ o.position.set(x,y,z); o.scale.setScalar(s); o.updateMatrix(); m.setMatrixAt(i,o.matrix); }); m.castShadow=m.receiveShadow=true; S.add(m); }
 
@@ -415,14 +423,15 @@ const LENS=[ // t: co čočka hledá, tint: zabarvení obrazu, skin: barvy mosaz
 const skinM=[M.brass,M.gold,M.copper,M.old,plateM], cT=new T.Color(); let lensI=0, lensN=0, swap=-1, nameT=0;
 lensU.uTint.value.setRGB(...LENS[0].tint); lensU.uEt.value.setRGB(1,.80,.56); lensU.uBc.value.setRGB(1,.16,.11);
 /* ============ HRA ============ */
-const st={ p:V(0,1.5,-1.35), yaw:0, pitch:0, orb:V(0,9,0), has:false, suck:-1, chg:0, vis:0, walk:0, queue:0, cam:false, xr:false, ok:false, align:false, flash:0, hold:0 };
+const st={ p:V(0,1.5,-1.35), yaw:0, pitch:0, orb:V(0,9,0), has:false, suck:-1, chg:0, vis:0, walk:0, queue:0, cam:false, off:false, flat:false, tip:0, xr:false, ok:false, align:false, flash:0, hold:0 };
 const F0={x:0,z:-1.35,e:1.5,yaw:0}; let items=[], tgt=null;
 const worldOf=i=>{ const c=Math.cos(F0.yaw),q=Math.sin(F0.yaw); return V(F0.x+i.x*c+i.z*q, F0.e-1.5+i.y, F0.z-i.x*q+i.z*c); };
 const layout=()=>items.forEach(o=>{ o.w=worldOf(o.i); });
 const mkItem=i=>({i,done:false,b:0});
 const newGame=()=>{ items=G.map(i=>mkItem(i)); layout(); tgt=null; st.suck=-1; st.has=false; st.vis=0; st.chg=0; };
 newGame(); onGame=newGame;
-const alignHere=()=>{ F0.x=eye.position.x; F0.z=eye.position.z; F0.e=eye.position.y; F0.yaw=Math.atan2(-fwd.x,-fwd.z); layout(); st.align=false; };
+const head=V(0,0,-1), upv=V(0,1,0); // head: kam míří horní hrana telefonu ve vodorovné rovině, platí i pro položený telefon
+const alignHere=()=>{ F0.x=eye.position.x; F0.z=eye.position.z; F0.e=eye.position.y; F0.yaw=Math.atan2(-head.x,-head.z); layout(); st.align=false; };
 const qDev=new T.Quaternion(), qUser=new T.Quaternion(), fwd=V(0,0,-1); let hasQ=false, video, vTex, xrTex, xrC;
 
 addEventListener('deviceorientation',e=>{ if(e.alpha==null&&e.beta==null) return; const r=Math.PI/180, o=(screen.orientation?.angle||0)*r;
@@ -452,7 +461,7 @@ $('bSet').onclick=()=>{ press=1; ping(420,.15,.25,'triangle'); if(st.suck>=0) re
   G.push(i); save(); items.push(mkItem(i)); layout(); };
 $('bLens').onclick=()=>{ if(swap>=0||st.suck>=0) return; lensN=(lensI+1)%LENS.length; swap=0; ping(240,.2,.5,'triangle'); };
 $('bAmp').onclick=()=>{ if(st.chg&&st.suck<0){ st.chg=0; ping(180,.2,1.2,'triangle'); } };
-{ let d=null; const el=$('stage'); el.addEventListener('pointerdown',e=>{ d=[e.clientX,e.clientY]; el.setPointerCapture(e.pointerId); }); el.addEventListener('pointermove',e=>{ if(!d) return; st.yaw+=(e.clientX-d[0])*.006; st.pitch=clamp(st.pitch+(e.clientY-d[1])*.004,-.7,.7); d=[e.clientX,e.clientY]; }); for(const x of ['pointerup','pointercancel']) el.addEventListener(x,()=>d=null); }
+{ let d=null, m0=[0,0]; const el=$('stage'); el.addEventListener('pointerup',e=>{ if(!st.cam&&!st.off&&d&&Math.hypot(e.clientX-m0[0],e.clientY-m0[1])<8) st.tip=st.pitch<-.8?1:-1; }); el.addEventListener('pointerdown',e=>{ d=[e.clientX,e.clientY]; m0=[...d]; el.setPointerCapture(e.pointerId); }); el.addEventListener('pointermove',e=>{ if(!d) return; st.yaw+=(e.clientX-d[0])*.006; st.pitch=clamp(st.pitch+(e.clientY-d[1])*.004,-Math.PI/2,.7); d=[e.clientX,e.clientY]; }); for(const x of ['pointerup','pointercancel']) el.addEventListener(x,()=>d=null); }
 addEventListener('keydown',e=>{ if(e.key==='ArrowLeft') st.yaw+=.12; if(e.key==='ArrowRight') st.yaw-=.12; if(e.key==='ArrowUp') st.queue+=.3; });
 
 const NOCAM='Tady se přístroj ke kameře nedostal. V aplikaci Claude je kamera pro stránky zavřená. Otevři hru přímo v Safari z vlastní webové adresy a kameru povol.';
@@ -475,7 +484,7 @@ $('bCam').onclick=async()=>{ if(busy) return; if(st.cam) return camOff();
   busy='Natahuji sledování prostoru';
   try{ const pr=await Promise.race([self.claude?.use?.('permissions')??null,new Promise(r=>setTimeout(r,2500,null))]); await pr?.request?.(['camera','motion']); }catch{}
   try{ await Promise.all(mo); await loadXR(); await startXR(); camOn(); st.align=true; busy='';
-    note(items.length?'Skutečné AR běží. Chvíli telefonem pomalu pohybuj dopředu a dozadu, ať změří prostor. Pak se postav na start, dívej se rovně a stiskni rubín. Hra se rozloží kolem tebe.':'Skutečné AR běží. Chvíli telefonem pomalu pohybuj dopředu a dozadu, ať změří prostor. Pak stiskni rubín a začni pokládat.'); return;
+    note(items.length?'Skutečné AR běží. Chvíli telefonem pomalu pohybuj dopředu a dozadu, ať změří prostor. Pak se postav na start, dívej se rovně a stiskni rubín. Hra se rozloží kolem tebe. Radar uvidíš, když telefon položíš vodorovně.':'Skutečné AR běží. Chvíli telefonem pomalu pohybuj dopředu a dozadu, ať změří prostor. Pak stiskni rubín a začni pokládat.'); return;
   }catch(e){ console.warn('AR:',e); }
   try{ const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
     video=document.createElement('video'); video.muted=true; video.playsInline=true; video.setAttribute('playsinline',''); video.srcObject=s; await video.play();
@@ -483,40 +492,52 @@ $('bCam').onclick=async()=>{ if(busy) return; if(st.cam) return camOff();
     note('Kamera běží, ale skutečné AR se tu nespustilo. Přístroj odhaduje polohu z natočení a kroků. Dívej se rovně a stiskni rubín, hra se rozloží kolem tebe.');
   }catch(e){ note(e.name==='NotFoundError'?'Na tomhle zařízení jsem nenašel žádnou kameru.':NOCAM); } busy=''; };
 
+/* vypínač */
+let offT=0; const HB=['bCam','bSnd','bGo','bSet','bLens','bPlan','bAmp'];
+$('bOff').onclick=()=>{ if(busy) return; if(!st.off) return note('Vypnout přístroj? Rozehraná hra skončí a kamera se zastaví.',powerOff,'Vypnout');
+  st.off=false; for(const b of HB) $(b).disabled=false; $('bOff').textContent='Vypnout hru'; st.p.set(0,1.5,-1.35); st.yaw=st.pitch=0; newGame(); last=performance.now(); R.setAnimationLoop(frame); };
+function powerOff(){ if(st.cam) camOff(); else newGame(); if(AC?.state==='running'){ AC.suspend(); sndM.emissiveIntensity=0; } st.walk=0; st.off=true; offT=0; swap=-1; for(const b of HB) $(b).disabled=true; $('bOff').textContent='Zapnout hru'; }
+
 /* rozměry */
 let camZ=50; const place=()=>{ const w=innerWidth,h=innerHeight; R.setSize(w,h,false); cam.aspect=w/h; const t=Math.tan(cam.fov*Math.PI/360); camZ=Math.max(8.86/t,5.08/t/cam.aspect); cam.position.set(0,0,camZ); cam.lookAt(0,0,0); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
   const px=h/(2*t*camZ); lensU.uPx.value=1/(LR*px*R.getPixelRatio());
-  for(const [id,x,y,ww,hh] of [['bCam',-4.13,8.02,1.5,1.5],['bSnd',4.13,8.02,1.5,1.5],['bGo',-3.62,-5.6,2.5,2.9],['bSet',3.62,-5.6,2.5,2.9],['bAmp',0,AY,2.2,4],['bLens',-4.08,0,1.7,1.7],['bPlan',4.08,0,1.7,1.7]]){ const v=V(x,y,.3).project(cam),b=$(id).style; b.left=(v.x*.5+.5)*w+'px'; b.top=(-v.y*.5+.5)*h+'px'; b.width=ww*px+'px'; b.height=hh*px+'px'; } };
-addEventListener('resize',place); place();
+  for(const [id,x,y,ww,hh] of [['bCam',-4.13,8.02,1.5,1.5],['bSnd',4.13,8.02,1.5,1.5],['bGo',-3.62,-5.6,2.5,2.9],['bSet',3.62,-5.6,2.5,2.9],['bAmp',0,AY,2.2,4],['bOff',3.92,-8.02,1.4,1.35],['bLens',-4.08,0,1.7,1.7],['bPlan',4.08,0,1.7,1.7]]){ const v=V(x,y,.3).project(cam),b=$(id).style; b.left=(v.x*.5+.5)*w+'px'; b.top=(-v.y*.5+.5)*h+'px'; b.width=ww*px+'px'; b.height=hh*px+'px'; } };
+addEventListener('resize',()=>{ place(); if(st.off) R.render(S,cam); }); place();
 
 /* smyčka */
 let last=performance.now(), T0=0, sweep=0, spin=0, par=new T.Vector2(), slow=new T.Vector2(), blipB=0, dN=1, cN=0, tick=0;
 const tmp=V(0,0,0), qi=new T.Quaternion(), fm=n=>n.toFixed(1).replace('.',',');
 function frame(now){ const dt=Math.min(.06,(now-last)/1000); last=now; T0+=dt; const suck=st.suck>=0;
+  // vypnutý přístroj: závěrka se zavře, světlo zhasne a po dojezdu se přestane kreslit
+  if(st.off){ offT+=dt; say('Vypnuto, můžeš zavřít'); } R.toneMappingExposure+=((st.off?.3:.88)-R.toneMappingExposure)*Math.min(1,dt*4);
+  if(swap<0) lensU.uIris.value=clamp(lensU.uIris.value+(st.off?-1:1)*dt*1.4,0,1);
+  if(st.tip){ st.pitch=clamp(st.pitch+st.tip*dt*3.2,-Math.PI/2,0); if(st.pitch===0||st.pitch<=-Math.PI/2) st.tip=0; }
   // pohled hráče
   if(!st.xr){ qUser.setFromEuler(new T.Euler(hasQ&&st.cam?0:st.pitch,st.yaw,0,'YXZ')); if(hasQ&&st.cam) eye.quaternion.copy(qUser).multiply(qDev); else eye.quaternion.copy(qUser); }
-  fwd.set(0,0,-1).applyQuaternion(eye.quaternion); const fl=Math.hypot(fwd.x,fwd.z)||1;
+  fwd.set(0,0,-1).applyQuaternion(eye.quaternion); upv.set(0,1,0).applyQuaternion(eye.quaternion); head.set(fwd.x-upv.x*fwd.y,0,fwd.z-upv.z*fwd.y).normalize();
+  { const a=Math.acos(clamp(-fwd.y,-1,1))*180/Math.PI; st.flat=a<=CFG.vodorovne-(st.flat?0:1); }
   if(!st.xr){ let mv=st.walk*1.25*dt; const qs=Math.min(st.queue,1.8*dt); st.queue-=qs; mv+=qs;
-    if(!suck&&mv){ st.p.x+=fwd.x/fl*mv; st.p.z+=fwd.z/fl*mv; if(!st.cam){ st.p.x=clamp(st.p.x,-2.5,2.5); st.p.z=clamp(st.p.z,-4.3,1.6); } }
+    if(!suck&&mv){ st.p.x+=head.x*mv; st.p.z+=head.z*mv; if(!st.cam){ st.p.x=clamp(st.p.x,-2.9,2.9); st.p.z=clamp(st.p.z,-4.5,1.8); } }
     eye.position.copy(st.p); if(st.walk) eye.position.y+=Math.sin(T0*9)*.025; } else st.p.copy(eye.position);
   eye.updateMatrixWorld();
   // výměna čočky
-  if(swap>=0){ const b=swap; swap+=dt; if(b<.55&&swap>=.55){ lensI=lensN; nameT=2.2; st.vis=0; st.hold=0; lensU.uTint.value.setRGB(...LENS[lensI].tint); lensU.uRad.value=LENS[lensI].t?1:0; tgt=null; for(const o of items) o.b=0; ping(620,.12,.4); } lensU.uIris.value=swap<.55?1-sm(0,.5,swap):sm(.65,1.3,swap); if(swap>1.35){ swap=-1; lensU.uIris.value=1; } }
+  if(swap>=0){ const b=swap; swap+=dt; if(b<.55&&swap>=.55){ lensI=lensN; nameT=2.2; st.vis=0; st.hold=0; lensU.uTint.value.setRGB(...LENS[lensI].tint); tgt=null; for(const o of items) o.b=0; ping(620,.12,.4); } lensU.uIris.value=swap<.55?1-sm(0,.5,swap):sm(.65,1.3,swap); if(swap>1.35){ swap=-1; lensU.uIris.value=1; } }
   skinM.forEach((m,i)=>m.color.lerp(cT.set(LENS[lensI].skin[i]),Math.min(1,dt*3))); nameT-=dt;
-  const L=LENS[lensI], ready=!st.cam||!st.align, left=t=>items.filter(o=>!o.done&&o.i.t===t);
+  const L=LENS[lensI], ready=!st.off&&(!st.cam||!st.align), left=t=>items.filter(o=>!o.done&&o.i.t===t);
   // nejbližší věc pro tuhle čočku
   const flat=o=>Math.hypot(o.w.x-st.p.x,o.w.z-st.p.z);
-  if(!suck){ const a=ready?left(L.t).sort((a,b)=>flat(a)-flat(b)):[]; const n=a[0]||null; if(n!==tgt&&(!tgt||tgt.done||!a.includes(tgt)||!n||flat(n)<flat(tgt)-.35)){ tgt=n; st.vis=0; st.hold=0; } st.has=!!tgt; if(tgt) st.orb.copy(tgt.w); }
+  if(!suck){ /* zvednutý telefon drží jednu kouli, vybírá se na radaru */ const a=ready?left(L.t).sort((a,b)=>flat(a)-flat(b)):[]; const n=a[0]||null; if(n!==tgt&&(!tgt||tgt.done||!a.includes(tgt)||!n||flat(n)<flat(tgt)-.35&&(st.flat||flat(tgt)>CFG.dohledViditelnosti))){ tgt=n; st.vis=0; st.hold=0; } st.has=!!tgt; if(tgt) st.orb.copy(tgt.w); }
   const bob=Math.sin(T0*1.7)*.04; tmp.copy(st.orb); tmp.y+=bob; const dist=st.has?flat(tgt):99; const c=tmp.clone().applyMatrix4(eye.matrixWorldInverse), dz=-c.z, pr=eye.projectionMatrix.elements;
-  const seen=st.has&&dz>.12; if(!suck) st.vis+=((seen&&L.t==='e'?1-sm(CFG.dohledViditelnosti-.8,CFG.dohledViditelnosti,dist):0)-st.vis)*Math.min(1,dt*4);
+  const seen=st.has&&dz>.12; if(!suck) st.vis+=((seen&&L.t==='e'&&!st.flat?1-sm(CFG.dohledViditelnosti-.6,CFG.dohledViditelnosti,dist):0)-st.vis)*Math.min(1,dt*4);
   let sx=9,sy=9; if(seen){ const n=tmp.clone().project(eye); sx=n.x/.93; sy=n.y/.93; }
   if(!suck){ lensU.uOrb.value.set(L.t==='e'?sx:0,L.t==='e'?sy:9); lensU.uR.value=CFG.velikostKoule/Math.max(dz,.35)*pr[0]*(1+.03*Math.sin(T0*5)); }
   lensU.uA.value=st.vis; const inView=Math.hypot(sx,sy)<.85;
   // radar
-  const ang=Math.atan2(fwd.x,-fwd.z), bear=o=>Math.atan2(o.w.x-st.p.x,-(o.w.z-st.p.z))-ang, be=tgt?bear(tgt):0; const old=sweep; sweep=(sweep+dt*2.1)%(Math.PI*2); lensU.uSweep.value=sweep;
-  const bl=lensU.uBl.value, sh=ready&&!suck?left(L.t).slice(0,8):[]; for(let i=0;i<8;i++){ const o=sh[i]; if(!o){ bl[i].z=0; continue; } const e=bear(o), d=flat(o), rr2=Math.min(d/CFG.dosahRadaru,1)*.9, bb=((e%6.28318)+6.28318)%6.28318; if(old<sweep?(bb>=old&&bb<sweep):(bb>=old||bb<sweep)){ o.b=1; if(o===tgt) ping(500+700*(1-Math.min(d/7,1)),.10,.35); } o.b=Math.max(0,o.b-dt*.28); bl[i].set(Math.sin(e)*rr2,Math.cos(e)*rr2,Math.max(o.b,.3)); }
+  const ang=Math.atan2(head.x,-head.z), bear=o=>Math.atan2(o.w.x-st.p.x,-(o.w.z-st.p.z))-ang, be=tgt?bear(tgt):0; const old=sweep; sweep=(sweep+dt*2.1)%(Math.PI*2); lensU.uSweep.value=sweep;
+  const bl=lensU.uBl.value, sh=ready&&!suck&&st.flat?left(L.t).sort((a,b)=>flat(a)-flat(b)).slice(0,8):[], near1=!!tgt&&st.flat&&dist<=CFG.stredRadaru;
+  { const k=Math.min(1,dt*6), on=lensU.uFlat; on.value+=((st.flat&&L.t&&!suck?1:0)-on.value)*k; lensU.uRad.value+=((L.t?(st.flat?1:.5):0)-lensU.uRad.value)*k; if(near1&&!lensU.uNear.value){ ping(880,.18,.5); ping(1174,.12,.8); } lensU.uNear.value=near1?1:0; } for(let i=0;i<8;i++){ const o=sh[i]; if(!o){ bl[i].z=0; continue; } const e=bear(o), d=flat(o), rr2=Math.min(d/CFG.dosahRadaru,1)*.9, bb=((e%6.28318)+6.28318)%6.28318; if(old<sweep?(bb>=old&&bb<sweep):(bb>=old||bb<sweep)){ o.b=1; if(o===tgt) ping(500+700*(1-Math.min(d/7,1)),.10,.35); } o.b=Math.max(0,o.b-dt*.28); bl[i].set(Math.sin(e)*rr2,Math.cos(e)*rr2,Math.max(o.b,.7)); }
   // spuštění nasávání
-  if(st.has&&!suck&&swap<0&&L.t==='e'&&dist<CFG.dosahNasati&&st.vis>.5&&inView&&st.chg<CFG.kapacita){ st.suck=0; st.queue=0; try{navigator.vibrate?.([60,40,60,40,200])}catch{} }
+  if(st.has&&!suck&&swap<0&&L.t==='e'&&!st.flat&&dist<CFG.dosahNasati&&st.vis>.5&&inView&&st.chg<CFG.kapacita){ st.suck=0; st.queue=0; try{navigator.vibrate?.([60,40,60,40,200])}catch{} }
   let act=0;
   if(st.suck>=0){ st.suck+=dt; const u=st.suck/CFG.delkaNasati; lensU.uS.value=clamp(u/.62,0,1); act=sm(0,.12,u)*(1-sm(.88,1,u));
     tubeU.uI.value=1; tubeU.uH.value=sm(.10,.46,u)*1.12; tubeU.uE.value=-.1+sm(.60,.93,u)*1.2;
@@ -527,10 +548,10 @@ function frame(now){ const dt=Math.min(.06,(now-last)/1000); last=now; T0+=dt; c
   if(noiseG){ noiseG.gain.value=act*.22; noiseF.frequency.value=300+act*900+(st.suck>0?st.suck*260:0); }
   // hlášení
   tick-=dt; if(tick<0){ tick=.2; const nE=left('e').length;
-    say(busy?busy:nameT>0?`Čočka ${L.n}`:st.cam&&st.align?(st.ok?'Na start a stiskni rubín':'Pomalu pohybuj telefonem'):suck?'Nasávám energii':!L.t?`Čočka ${L.n}`:!items.length?'Prázdná hra, otevři dílnu':!nE?(st.flash>.01?`Zachyceno ${st.chg} z ${CFG.kapacita}`:'Vše posbíráno'):st.chg>=CFG.kapacita?'Plno! Klepni na ampuli':!st.has||st.flash>.3?`Zachyceno ${st.chg} z ${CFG.kapacita}`
-      :inView&&dist<4?`Energie před tebou, ${fm(dist)} m`:Math.cos(be)>.85?`Signál vpředu, ${fm(dist)} m`:`Signál ${Math.sin(be)>0?'vpravo':'vlevo'}, ${fm(dist)} m`); }
+    if(!st.off) say(busy?busy:nameT>0?`Čočka ${L.n}`:st.cam&&st.align?(st.ok?'Na start a stiskni rubín':'Pomalu pohybuj telefonem'):suck?'Nasávám energii':!L.t?`Čočka ${L.n}`:!items.length?'Prázdná hra, otevři dílnu':!nE?(st.flash>.01?`Zachyceno ${st.chg} z ${CFG.kapacita}`:'Vše posbíráno'):st.chg>=CFG.kapacita?'Plno! Klepni na ampuli':!st.has||st.flash>.3?`Zachyceno ${st.chg} z ${CFG.kapacita}`
+      :st.flat?(near1?'Zvedni telefon!':`Nejbližší energie ${fm(dist)} m`):st.vis>.4&&inView?`Jdi k energii, ${fm(dist)} m`:dist<CFG.dohledViditelnosti?`Je blízko, hledej ${Math.sin(be)>0?'vpravo':'vlevo'}`:st.cam?'Polož telefon vodorovně':'Klepni na čočku: radar'); }
   // mechanika
-  const near=st.has?1-Math.min(dist/5,1):0; spin+=dt*(.5+near*.8+act*7); for(const [g,s] of gears) g.rotation.z=spin*s*1.6; crown.rotation.z=spin*.115+(swap>=0?sm(0,1.35,swap)*Math.PI/3:0);
+  const near=st.has?1-Math.min(dist/5,1):0; spin+=dt*(st.off?.5*Math.max(0,1-offT):.5+near*.8+act*7); for(const [g,s] of gears) g.rotation.z=spin*s*1.6; crown.rotation.z=spin*.115+(swap>=0?sm(0,1.35,swap)*Math.PI/3:0);
   dN+=((st.has?dist/5:1)-dN)*dt*5; setDist(dN+act*.02*Math.sin(T0*50)); cN+=(ampU.uL.value-cN)*dt*5; setChg(cN+act*.02*Math.sin(T0*43));
   lever.rotation.x+=((st.walk?-.42:.3)-lever.rotation.x)*Math.min(1,dt*12); press=Math.max(0,press-dt*4); gem.position.z=.42-press*.14; gemM.emissiveIntensity=(st.has?.06:.5+.4*Math.sin(T0*4))+press*2;
   // světla
@@ -538,13 +559,14 @@ function frame(now){ const dt=Math.min(.06,(now-last)/1000); last=now; T0+=dt; c
   gN.material.opacity=act*(1-sm(3.2,4.2,st.suck))*fk; gA.material.opacity=(ampU.uL.value*.16+ampU.uF.value*.1+st.flash*.4)*fk;
   heads.forEach((h,i)=>{ const u=tubeU.uH.value; h.material.opacity=st.suck>=0&&u>.01&&u<1?.85:0; if(u>0&&u<=1) h.position.copy(curves[i].getPointAt(clamp(u-.02,0,1))).add(tmp.set(0,0,.25)); });
   // naklápění přístroje
-  { if(hasQ&&st.cam){ slow.lerp(tmp.set(fwd.x/fl*1.2,fwd.y*1.2,0),dt*1.2); par.lerp(new T.Vector2(clamp((fwd.x/fl*1.2-slow.x)*9,-4,4),clamp((fwd.y*1.2-slow.y)*9,-3,3)),dt*6); } else par.lerp(new T.Vector2(Math.sin(T0*.45)*2.4,Math.cos(T0*.37)*1.6-.5),dt*2);
+  { if(hasQ&&st.cam){ slow.lerp(tmp.set(head.x*1.2,fwd.y*1.2,0),dt*1.2); par.lerp(new T.Vector2(clamp((head.x*1.2-slow.x)*9,-4,4),clamp((fwd.y*1.2-slow.y)*9,-3,3)),dt*6); } else par.lerp(new T.Vector2(Math.sin(T0*.45)*2.4,Math.cos(T0*.37)*1.6-.5),dt*2);
     const sh=act*.05; cam.position.set(par.x+Math.sin(T0*61)*sh,par.y+Math.sin(T0*53)*sh,camZ); cam.lookAt(0,0,0); }
   lensU.uT.value=tubeU.uT.value=T0;
   if(st.xr){} else if(st.cam&&video){ const a=video.videoWidth/video.videoHeight||1; lensU.uAsp.value=a; }
   else { orbLight.position.copy(st.orb); orbLight.intensity=st.vis*2.2*(suck?1-lensU.uS.value:1)*fk; orbLight.position.z+=.25; R.setRenderTarget(RT); R.render(room,eye); R.setRenderTarget(null); }
   R.render(S,cam);
   $('load')?.remove();
+  if(st.off&&offT>2.5) R.setAnimationLoop(null);
 }
 R.setAnimationLoop(frame); self.energoskop={st,eye,F0,get items(){return items}};
 };
